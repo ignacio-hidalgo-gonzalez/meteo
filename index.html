@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Tiempo aquí</title>
-<meta name="description" content="Tiempo actual en tu ubicación, con estaciones oficiales de España y Países Bajos.">
+<meta name="description" content="Tiempo actual en tu ubicación, con estaciones de España y Países Bajos.">
 <meta name="theme-color" content="#E6EDF1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#101C36" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
@@ -148,8 +148,8 @@ li>span{flex:1;padding:10px 0}
     <p>El buscador solo muestra localidades de estos países. Tu ubicación funciona en cualquiera.</p>
     <ul id="countries"></ul>
     <div class="row"><select id="addC" aria-label="País que quieres añadir"></select><button class="btn" id="addB">Añadir</button></div>
-    <h3>Estaciones oficiales</h3>
-    <p>Cada servicio pide una clave gratuita. Se guarda solo en este teléfono.</p>
+    <h3>Estaciones</h3>
+    <p>Las de Países Bajos (Buienradar) funcionan sin clave. AEMET pide una gratuita, que se guarda solo en este teléfono.</p>
     <div id="keys"></div>
     <h3>Viento</h3>
     <select id="unit" aria-label="Unidad del viento"><option value="kmh">km/h</option><option value="ms">m/s</option><option value="kn">nudos</option></select>
@@ -215,7 +215,13 @@ async function aemet(path,key){
   return Array.isArray(d)?d:[];
 }
 const aemetTime=s=>{s=String(s).replace(/([+-]\d\d)(\d\d)$/,"$1:$2");return Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(s)?s:s+"Z")};
-const KNMI="https://api.dataplatform.knmi.nl/edr/v1/collections/10-minute-in-situ-meteorological-observations/locations";
+let feed={at:0,p:null};
+function buien(){ // un solo fichero con todas las estaciones; se reutiliza durante un minuto
+  if(Date.now()-feed.at>6e4)feed={at:Date.now(),p:get("https://data.buienradar.nl/2.0/feed/json").then(j=>{const l=j.actual?.stationmeasurements;if(!Array.isArray(l))throw new ApiError("formato");return l}).catch(e=>{feed.at=0;throw e})};
+  return feed.p;
+}
+// Hora de Países Bajos -> instante real, con horario de verano incluido
+function nlTime(x){const t=Date.parse(x+"Z"),q=Object.fromEntries(new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Amsterdam",hourCycle:"h23",year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric"}).formatToParts(t).map(p=>[p.type,+p.value]));return 2*t-Date.UTC(q.year,q.month-1,q.day,q.hour,q.minute)}
 const NETS={
   ES:{name:"AEMET",where:"España",url:"https://opendata.aemet.es/centrodedescargas/altaUsuario",how:"Pide la clave en AEMET OpenData; llega por correo.",credit:"Observaciones © AEMET",maxAge:3*36e5,
     async stations(key){
@@ -229,31 +235,12 @@ const NETS={
       const{r,t}=rows[0];
       return{time:t,temp:r.ta,hum:r.hr,rain:r.prec,rainMin:60,press:ok(r.pres_nmar)?r.pres_nmar:toSea(r.pres,r.alt??st.alt,r.ta),wind:r.vv,dir:r.dv,gust:r.vmax};
     }},
-  NL:{name:"KNMI",where:"Países Bajos",url:"https://developer.dataplatform.knmi.nl/apis/",how:"Regístrate en KNMI y pide una clave para «EDR API».",credit:"Observaciones KNMI, CC BY 4.0",maxAge:90*6e4,
-    async stations(key){
-      const j=await get(KNMI,{headers:{Authorization:key}});
-      return(j.features||[]).map(f=>{
-        const pr=f.properties||{},wsi=[f.id,...Object.values(pr)].find(v=>typeof v==="string"&&/^\d-\d+-\d+-\w+$/.test(v));
-        const[lon,lat]=f.geometry?.coordinates||[];
-        return{id:wsi||(/^\d{5}$/.test(f.id)?"0-20000-0-"+f.id:String(f.id)),name:pr.name||String(f.id),lat,lon,alt:pr.elevation??f.geometry?.coordinates?.[2]};
-      }).filter(s=>ok(s.lat)&&ok(s.lon));
-    },
+  // KNMI no admite consultas desde una web (CORS); Buienradar sí, y no pide clave
+  NL:{name:"Buienradar",where:"Países Bajos",open:true,credit:"Estaciones: ",creditUrl:"https://www.buienradar.nl",maxAge:90*6e4,
+    async stations(){return(await buien()).filter(s=>ok(s.lat)&&ok(s.lon)).map(s=>({id:s.stationid,name:String(s.stationname).replace(/^Meetstation /,""),lat:s.lat,lon:s.lon}))},
     async read(key,st){
-      const iso=t=>new Date(t).toISOString().slice(0,19)+"Z",n=Date.now();
-      const base=KNMI+"/"+encodeURIComponent(st.id)+"?datetime="+iso(n-90*6e4)+"/"+iso(n),h={headers:{Authorization:key}};
-      let j;
-      try{j=await get(base+"&parameter-name=ta,t10,rh,rh10,ff,dd,gff,pp,ps,R1H",h)}
-      catch(e){if(e.kind!=="http")throw e;if(e.message==="404")return null;j=await get(base,h)}
-      const last={};let time=0;
-      for(const c of j.coverages||[j]){
-        const ts=c.domain?.axes?.t?.values||[];
-        for(const[k,g]of Object.entries(c.ranges||{}))for(let i=ts.length-1;i>=0;i--)if(ok(g.values?.[i])){
-          const t=Date.parse(ts[i]);if(!last[k]||t>last[k].t)last[k]={v:g.values[i],t};break}
-      }
-      const v=(...ks)=>{for(const k of ks)if(last[k])return last[k].v;return null};
-      const temp=v("ta","t10");if(temp==null)return null;
-      time=(last.ta||last.t10).t;
-      return{time,temp,hum:v("rh","rh10"),rain:v("R1H"),rainMin:60,press:v("pp")??toSea(v("ps"),st.alt,temp),wind:v("ff"),dir:v("dd"),gust:v("gff")};
+      const r=(await buien()).find(s=>s.stationid===st.id);if(!r||!ok(r.temperature))return null;
+      return{time:nlTime(r.timestamp),temp:r.temperature,hum:r.humidity,rain:r.rainFallLastHour,rainMin:60,press:r.airpressure,wind:r.windspeed,dir:r.winddirectiondegrees,gust:r.windgusts};
     }}
 };
 async function stationsOf(cc,key){
@@ -264,7 +251,7 @@ async function stationsOf(cc,key){
   store.set("st."+cc,{at:Date.now(),list});return list;
 }
 async function loadStation(p){
-  const net=NETS[p.cc],key=S.keys[p.cc];if(!net||!key)return null;
+  const net=NETS[p.cc],key=S.keys[p.cc];if(!net||!(key||net.open))return null;
   const near=(await stationsOf(p.cc,key)).map(s=>({...s,km:km(p.lat,p.lon,s.lat,s.lon)})).filter(s=>s.km<=50).sort((a,b)=>a.km-b.km).slice(0,4);
   for(const s of near){
     const o=await net.read(key,s);
@@ -279,6 +266,7 @@ const S={
   keys:store.get("keys",{}),unit:store.get("unit","kmh"),prefer:store.get("prefer","S"),
   model:null,station:null,stErr:null,netErr:false,got:0
 };
+if(S.keys.NL){delete S.keys.NL;store.set("keys",S.keys);store.set("st.NL",null)} // clave de KNMI, ya sin uso
 let run=0;
 const cname=(()=>{const d=new Intl.DisplayNames(["es"],{type:"region"});return c=>{try{return d.of(c)}catch{return c}}})();
 const pid=p=>p.lat.toFixed(2)+","+p.lon.toFixed(2);
@@ -361,12 +349,12 @@ function render(){
 
   if(!p)note("Permite el acceso a tu ubicación o elige una localidad para ver el tiempo.","Usar mi ubicación",()=>locate());
   else if(S.netErr)note(m?`Sin conexión. Estos datos son de las ${hhmm(S.got,off)}.`:S.netErr==="red"?"No hay conexión con Open-Meteo. Comprueba tu red.":"Open-Meteo no ha podido responder.","Reintentar",refresh);
-  else if(net&&!S.keys[p.cc]&&!store.get("hint."+p.cc,false))note(`Puedes ver también la estación oficial más cercana de ${net.name}.`,"Añadir clave",()=>{store.set("hint."+p.cc,true);openSet()});
+  else if(net&&!net.open&&!S.keys[p.cc]&&!store.get("hint."+p.cc,false))note(`Puedes ver también la estación más cercana de ${net.name}.`,"Añadir clave",()=>{store.set("hint."+p.cc,true);openSet()});
   else if(net&&S.stErr)note(WHY[S.stErr]?.(net.name)||WHY.formato(net.name)+"",S.stErr==="clave"?"Abrir Ajustes":"Reintentar",S.stErr==="clave"?openSet:refresh);
   else note();
 
   const a=(h,t)=>el("a",{href:h,textContent:t,target:"_blank",rel:"noopener"});
-  $("credits").replaceChildren("Datos: ",a("https://open-meteo.com/","Open-Meteo"),", CC BY 4.0",st?". "+net.credit:"",".");
+  $("credits").replaceChildren("Datos: ",a("https://open-meteo.com/","Open-Meteo"),", CC BY 4.0",...(st?[". "+net.credit,...(net.creditUrl?[a(net.creditUrl,net.name)]:[])]:[]),".");
 }
 const title=s=>s===s.toUpperCase()?s.toLowerCase().replace(/(^|[\s\-\/(,.])(\p{L})/gu,(m,a,b)=>a+b.toUpperCase()):s;
 
@@ -451,7 +439,7 @@ function drawCountries(){
 }
 $("addB").onclick=()=>{const c=$("addC").value;if(c){S.countries=[...S.countries,c];store.set("countries",S.countries);drawCountries()}};
 function drawKeys(){
-  $("keys").replaceChildren(...Object.entries(NETS).map(([cc,n])=>{
+  $("keys").replaceChildren(...Object.entries(NETS).filter(([,n])=>!n.open).map(([cc,n])=>{
     const i=el("input",{type:"text",id:"k"+cc,value:S.keys[cc]||"",autocomplete:"off",spellcheck:false}),res=el("p",{className:"res"});i.setAttribute("autocapitalize","off");res.setAttribute("role","status");
     const b=el("button",{className:"btn",textContent:"Guardar"});
     b.onclick=async()=>{
