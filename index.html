@@ -761,7 +761,7 @@ li>span{flex:1;padding:10px 0}
 .res{min-height:22px}.res.ok{color:var(--rain)}.res.bad{color:var(--red)}
 .block{background:var(--sheet);border-top:1px solid var(--line);padding:16px 0 14px}
 .block h2,.sunbox>h2{font-size:19px;font-weight:600;color:var(--ink);padding:0 16px}
-.sunbox>h2{margin-bottom:8px}
+#arcT{margin:2px 16px 8px;color:var(--soft)}
 .block>p{margin:2px 16px 0;color:var(--soft);font-size:15px}
 #hs{overflow-x:auto;margin-top:8px;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
 #hs svg{display:block;margin:0 10px}
@@ -825,7 +825,7 @@ li>span{flex:1;padding:10px 0}
   <section class="block" id="hBlock" hidden><h2>Próximas 24 horas</h2><p id="hKey"></p>
     <div id="hs" tabindex="0" role="region" aria-label="Previsión por horas, desplazable"></div><div class="vh" id="hTab"></div></section>
   <section class="block" id="dBlock" hidden><h2>Próximos 7 días</h2><p>Mínima y máxima en °C, y viento máximo.</p><div id="days" role="list"></div></section>
-  <section class="sunbox" id="sunbox"><h2>Sol</h2>
+  <section class="sunbox" id="sunbox"><h2>Sol</h2><p class="sub" id="arcT">Altura del sol en grados, por hora del día.</p>
     <div class="sunhead"><div><h2>Sale el sol</h2><p class="val" id="sr">–</p></div><div><h2>Se pone</h2><p class="val" id="ss">–</p></div></div>
     <svg id="arc" viewBox="0 0 400 206" role="img" aria-label="Altura del sol a lo largo del día"></svg>
     <p id="daylen"></p>
@@ -866,7 +866,7 @@ li>span{flex:1;padding:10px 0}
     <h3>Viento</h3>
     <select id="unit" aria-label="Unidad del viento"><option value="kmh">km/h</option><option value="ms">m/s</option><option value="kn">nudos</option></select>
     <h3>Versión</h3>
-    <p>2026.12.24-70bc</p>
+    <p>2026.12.26-2a29</p>
   </div>
 </dialog>
 
@@ -1144,25 +1144,29 @@ function seasons(m,p){ // equinoccios y solsticios del año en curso, en la hora
 const KIND={long:["var(--red)","Más largo",""],eq:["var(--rain)","Equinoccio","7 4"],short:["var(--blue)","Más corto",""]};
 /* Curva real de la altura del sol: 0-24 h locales. Las de referencia usan la hora oficial de su fecha */
 function sun(m,p){
-  const g=$("arc"),W=400,HY=164,HT=206;
-  if(!m||!p){$("sr").textContent=$("ss").textContent="–";$("daylen").textContent="";$("refs").replaceChildren();g.replaceChildren(svg("path",{d:`M0 ${HY}H${W}`,stroke:"var(--line)"}));return}
+  const g=$("arc"),W=400,HY=164,HT=206,L=28,XR=W-9;
+  if(!m||!p){$("sr").textContent=$("ss").textContent="–";$("daylen").textContent="";$("refs").replaceChildren();g.replaceChildren(svg("path",{d:`M${L} ${HY}H${XR}`,stroke:"var(--line)"}));return}
   const polar=m.light<=0||m.light>=86399,local=t=>((t+m.off*1000)%864e5+864e5)%864e5/36e5;
   $("sr").textContent=polar?"–":hhmm(m.sunrise,m.off);$("ss").textContent=polar?"–":hhmm(m.sunset,m.off);
   const S0=solar(Date.now()),la=p.lat*RAD,refs=seasons(m,p);
   const mid=polar?12-p.lon/15-S0.eot+m.off/3600:local((m.sunrise+m.sunset)/2);
   const alt=(h,c)=>Math.asin(Math.sin(la)*Math.sin(c.dec*RAD)+Math.cos(la)*Math.cos(c.dec*RAD)*Math.cos((h-c.mid)*15*RAD))/RAD+.833;
-  const now={dec:S0.dec,mid},K=(HY-26)/Math.max(10,...[now,...refs].map(c=>alt(c.mid,c)));
-  const X=h=>h/24*W,Y=(h,c)=>{const a=alt(h,c);return HY-(a>0?a*K:a*.3)};
+  const now={dec:S0.dec,mid},top=Math.max(10,...[now,...refs].map(c=>alt(c.mid,c))),K=(HY-26)/top;
+  const X=h=>L+h/24*(XR-L),Y=(h,c)=>{const a=alt(h,c);return HY-(a>0?a*K:a*.3)};
   const path=c=>{let d="";for(let h=0;h<=24.01;h+=.1)d+=(d?"L":"M")+X(h).toFixed(1)+" "+Y(h,c).toFixed(1);return d};
   const d=path(now),t=local(Date.now()),up=alt(t,now)>0,clip="url(#cd)";
-  const defs=svg("defs",{}),cp=svg("clipPath",{id:"cd"});cp.append(svg("rect",{x:0,y:0,width:W,height:HY}));defs.append(cp);
-  const q=[defs,svg("rect",{x:0,y:HY,width:W,height:HT-HY,fill:"var(--night)"}),
-    svg("path",{d:d+`L${W} ${HY}L0 ${HY}Z`,fill:"var(--sun)","fill-opacity":.22,"clip-path":clip}),
+  const defs=svg("defs",{}),cp=svg("clipPath",{id:"cd"});cp.append(svg("rect",{x:L,y:0,width:XR-L,height:HY}));defs.append(cp);
+  // eje vertical: grados sobre el horizonte, de 10 en 10
+  const grid=[];for(let a=0;a<=top;a+=10){const y=HY-a*K;
+    if(a)grid.push(svg("path",{d:`M${L} ${y}H${XR}`,stroke:"var(--line)","stroke-width":.7,"stroke-opacity":.7}));
+    grid.push(svg("text",{x:L-5,y:y+4.5,"text-anchor":"end","font-size":13,fill:"var(--soft)"},a+"°"))}
+  const q=[defs,svg("rect",{x:L,y:HY,width:XR-L,height:HT-HY-18,fill:"var(--night)"}),...grid,
+    svg("path",{d:d+`L${XR} ${HY}L${L} ${HY}Z`,fill:"var(--sun)","fill-opacity":.22,"clip-path":clip}),
     svg("path",{d,fill:"none",stroke:"var(--soft)","stroke-width":1.5,"stroke-dasharray":"3 4"}),
     svg("path",{d,fill:"none",stroke:"var(--sun)","stroke-width":4,"clip-path":clip}),
     ...refs.map(c=>svg("path",{d:path(c),fill:"none",stroke:KIND[c.kind][0],"stroke-width":1.8,"stroke-dasharray":KIND[c.kind][2],"clip-path":clip})),
-    svg("path",{d:`M0 ${HY}H${W}`,stroke:"var(--ink)","stroke-width":1.5})];
-  for(const h of[6,12,18])q.push(svg("path",{d:`M${X(h)} ${HY}v5`,stroke:"var(--ink)","stroke-width":1.5}),svg("text",{x:X(h),y:HT-8,"text-anchor":"middle","font-size":15,fill:"var(--soft)"},h+" h"));
+    svg("path",{d:`M${L} ${HY}H${XR}M${L} ${HY}V14`,fill:"none",stroke:"var(--ink)","stroke-width":1.5})];
+  for(let h=0;h<=24;h++){const k=h%6===0;q.push(svg("path",{d:`M${X(h)} ${HY}v${k?7:4}`,stroke:"var(--ink)","stroke-width":k?1.5:1}),svg("text",{x:X(h),y:HT-4,"text-anchor":"middle","font-size":13,"font-weight":k?600:400,fill:k?"var(--ink)":"var(--soft)"},h))}
   const eqs=refs.filter(c=>c.kind==="eq").sort((a,b)=>a.mid-b.mid);
   for(const c of refs){
     if(alt(c.mid,c)<=0)continue;
