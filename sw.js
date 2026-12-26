@@ -1,5 +1,5 @@
 // Guarda la app para abrirla sin conexión. Los datos del tiempo no pasan por aquí.
-const C="tiempo-2026.12.24-70bc",F=["./","index.html","manifest.webmanifest","icon-192.png","icon-512.png"];
+const C="tiempo-2026.12.26-2a29",F=["./","index.html","manifest.webmanifest","icon-192.png","icon-512.png"];
 self.addEventListener("install",e=>e.waitUntil(caches.open(C).then(c=>c.addAll(F.map(u=>new Request(u,{cache:"reload"})))).then(()=>self.skipWaiting())));
 self.addEventListener("activate",e=>e.waitUntil((async()=>{
   const old=(await caches.keys()).filter(x=>x.startsWith("tiempo-")&&x!==C);
@@ -12,3 +12,4 @@ self.addEventListener("fetch",e=>{
   if(e.request.method!=="GET"||new URL(e.request.url).origin!==location.origin)return;
   e.respondWith(fetch(e.request.url,{cache:"no-cache"}).then(r=>{if(r.ok){const k=r.clone();caches.open(C).then(c=>c.put(e.request,k))}return r}).catch(()=>caches.match(e.request,{ignoreSearch:true})));
 });
+
